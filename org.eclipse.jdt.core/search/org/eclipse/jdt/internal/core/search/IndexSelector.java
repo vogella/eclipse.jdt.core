@@ -17,6 +17,7 @@ package org.eclipse.jdt.internal.core.search;
 import static org.eclipse.jdt.internal.core.JavaModelManager.trace;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
@@ -58,6 +59,7 @@ public class IndexSelector {
 	IJavaSearchScope searchScope;
 	SearchPattern pattern;
 	IndexLocation[] indexLocations; // cache of the keys for looking index up
+	private Set<IPath> containerPaths; // the projects, jars and folders of the index locations
 
 public IndexSelector(
 		IJavaSearchScope searchScope,
@@ -207,6 +209,7 @@ private void initializeIndexLocations() {
 	IndexManager manager = JavaModelManager.getIndexManager();
 	// use a linked set to preserve the order during search: see bug 348507
 	LinkedHashSet<IndexLocation> locations = new LinkedHashSet<>();
+	Set<IPath> containers = new HashSet<>();
 	IJavaElement focus = this.pattern instanceof ModulePattern ? null : MatchLocator.projectOrJarFocus(this.pattern);
 	if (focus == null) {
 		for (IPath projectsAndJar : projectsAndJars) {
@@ -215,6 +218,7 @@ private void initializeIndexLocations() {
 			if (target instanceof IFolder) // case of an external folder
 				path = ((IFolder) target).getFullPath();
 			locations.add(manager.computeIndexLocation(path));
+			containers.add(path);
 		}
 	} else {
 		try {
@@ -242,6 +246,7 @@ private void initializeIndexLocations() {
 					int canSeeFocus = canSeeFocus(focuses, project, focusQualifiedNames);
 					if (canSeeFocus == PROJECT_CAN_SEE_FOCUS) {
 						locations.add(manager.computeIndexLocation(path));
+						containers.add(path);
 					}
 					if (canSeeFocus != PROJECT_CAN_NOT_SEE_FOCUS) {
 						projectsCanSeeFocus[projectIndex++] = project;
@@ -261,6 +266,7 @@ private void initializeIndexLocations() {
 							if (target instanceof IFolder) // case of an external folder
 								path = ((IFolder) target).getFullPath();
 							locations.add(manager.computeIndexLocation(path));
+							containers.add(path);
 						}
 					}
 				}
@@ -281,6 +287,7 @@ private void initializeIndexLocations() {
 									if (target instanceof IFolder) // case of an external folder
 										path = ((IFolder) target).getFullPath();
 									locations.add(manager.computeIndexLocation(path));
+									containers.add(path);
 								}
 							}
 						}
@@ -293,7 +300,18 @@ private void initializeIndexLocations() {
 	}
 
 	locations.remove(null); // Ensure no nulls
+	this.containerPaths = containers;
 	this.indexLocations = locations.toArray(new IndexLocation[locations.size()]);
+}
+
+/**
+ * Returns the paths of all projects, jars and folders that may have a match, whether they are indexed yet or not.
+ */
+Set<IPath> getContainerPaths() {
+	if (this.indexLocations == null) {
+		initializeIndexLocations();
+	}
+	return this.containerPaths;
 }
 
 public IndexLocation[] getIndexLocations() {

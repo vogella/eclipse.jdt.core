@@ -80,6 +80,9 @@ private static Class[] getAllTestClasses() {
 		// Entries of the search index, in memory and saved
 		IndexEntriesTest.class,
 
+		// Searches while the index is updated
+		SearchWhileIndexingTests.class,
+
 		// Tests for the new index - disabled because the index is not used anymore
 		// See bug 572976 and bug 544898
 		// RunIndexTests.class,

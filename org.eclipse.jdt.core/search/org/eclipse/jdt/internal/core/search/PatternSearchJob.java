@@ -19,6 +19,7 @@ import static org.eclipse.jdt.internal.core.JavaModelManager.trace;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinPool.ForkJoinWorkerThreadFactory;
@@ -47,6 +48,7 @@ import org.eclipse.jdt.internal.core.JavaModelManager;
 import org.eclipse.jdt.internal.core.index.FileIndexLocation;
 import org.eclipse.jdt.internal.core.index.Index;
 import org.eclipse.jdt.internal.core.index.IndexLocation;
+import org.eclipse.jdt.internal.core.search.indexing.IndexRequest;
 import org.eclipse.jdt.internal.core.search.indexing.ReadWriteMonitor;
 import org.eclipse.jdt.internal.core.search.matching.MatchLocator;
 import org.eclipse.jdt.internal.core.search.processing.IJob;
@@ -63,6 +65,8 @@ protected final boolean resolveDocumentForJar;
 protected final boolean resolveDocumentForSourceFiles;
 protected volatile boolean areIndexesReady;
 protected final AtomicLong executionTime;
+/** The projects, jars and folders to search, or null if not known */
+private volatile Set<IPath> containerPaths;
 
 public static final String ENABLE_PARALLEL_SEARCH = "enableParallelJavaIndexSearch";//$NON-NLS-1$
 public static final boolean ENABLE_PARALLEL_SEARCH_DEFAULT = true;
@@ -130,6 +134,14 @@ public void cancel() {
 public void ensureReadyToRun() {
 	if (!this.areIndexesReady)
 		getIndexes(null/*progress*/); // may trigger some index recreation
+	if (this.participant instanceof JavaSearchParticipant javaParticipant)
+		this.containerPaths = javaParticipant.selectContainerPaths(this.pattern, this.scope);
+}
+@Override
+public boolean dependsOn(IJob waitingJob) {
+	Set<IPath> paths = this.containerPaths;
+	// a search in an empty scope is a common way to wait for all indexes
+	return paths == null || paths.isEmpty() || !(waitingJob instanceof IndexRequest request) || paths.contains(request.getContainerPath());
 }
 @Override
 public boolean execute(IProgressMonitor progressMonitor) {

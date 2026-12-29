@@ -58,4 +58,11 @@ public interface IJob {
 	public default boolean waitNeeded() {
 		return false;
 	}
+
+	/**
+	 * Answers if the given waiting job has to be done before this job can be executed. Must not lock.
+	 */
+	public default boolean dependsOn(IJob waitingJob) {
+		return true;
+	}
 }

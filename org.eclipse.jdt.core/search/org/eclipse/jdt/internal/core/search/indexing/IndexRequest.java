@@ -25,6 +25,12 @@ public abstract class IndexRequest implements IJob {
 		this.containerPath = containerPath;
 		this.manager = manager;
 	}
+	/**
+	 * Returns the path of the project, jar or folder whose index this request updates.
+	 */
+	public IPath getContainerPath() {
+		return this.containerPath;
+	}
 	@Override
 	public boolean belongsTo(String projectNameOrJarPath) {
 		// used to remove pending jobs because the project was deleted... not to delete index files
