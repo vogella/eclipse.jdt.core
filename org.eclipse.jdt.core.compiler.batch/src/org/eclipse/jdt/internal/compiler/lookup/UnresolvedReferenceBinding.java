@@ -144,6 +144,7 @@ void setResolvedType(ReferenceBinding targetType, LookupEnvironment environment)
 
 	// targetType may be a source or binary type
 	this.resolvedType = targetType;
+	environment.recordRequiredType(targetType);
 	environment.updateCaches(this, targetType);
 	// must ensure to update any other type bindings that can contain the resolved type
 	// otherwise we could create 2 : 1 for this unresolved type & 1 for the resolved type

@@ -890,6 +890,14 @@ public boolean isSourceIndexerEnvironmentKept() {
 	return reference != null && reference.get() != null;
 }
 /**
+ * Returns the number of units whose types are kept to resolve the next documents. For testing purposes.
+ */
+public int getKeptSourceUnitCount() {
+	SoftReference<SourceIndexerEnvironment> reference = this.sourceIndexerEnvironment.get();
+	SourceIndexerEnvironment environment = reference == null ? null : reference.get();
+	return environment == null ? 0 : environment.getKnownUnitCount();
+}
+/**
  * Returns the number of changes that may make a source resolve differently. For testing purposes.
  */
 public int getSourceEnvironmentChangeCount() {

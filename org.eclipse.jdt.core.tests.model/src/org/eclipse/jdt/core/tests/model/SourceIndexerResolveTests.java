@@ -244,29 +244,7 @@ public class SourceIndexerResolveTests extends ModifyingResourceTests {
 	 */
 	public void testMissingType() throws Exception {
 		IJavaProject project = createIndexedProject("src");
-		String jar = project.getProject().getLocation().append("lib.jar").toOSString();
-		createJar(new String[] {
-				"lib/Missing.java",
-				"package lib;\n" +
-				"public class Missing {\n" +
-				"}\n",
-				"lib/Lib.java",
-				"package lib;\n" +
-				"public class Lib extends Missing {\n" +
-				"	public Missing missing;\n" +
-				"	public void use(Missing m) {}\n" +
-				"	public int value() { return 0; }\n" +
-				"}\n",
-				"lib/Holder.java",
-				"package lib;\n" +
-				"public class Holder {\n" +
-				"	public Lib lib;\n" +
-				"	public java.util.List<? extends Missing> list;\n" +
-				"}\n" },
-				jar);
-		removeFromJar(jar, "lib/Missing.class");
-		project.getProject().refreshLocal(IResource.DEPTH_INFINITE, null);
-		addLibraryEntry(project, project.getPath().append("lib.jar"), false);
+		createLibraryWithMissingType(project);
 		String[] bodies = {
 				"	Runnable runnable = () -> {};\n" +
 				"	java.util.function.Function<lib.Holder, Object> function = h -> h.lib;\n",
@@ -292,6 +270,140 @@ public class SourceIndexerResolveTests extends ModifyingResourceTests {
 		}
 
 		assertSameIndexAsWithSeparateEnvironments(project);
+	}
+
+	/**
+	 * A type that is missing for source types only does not make the next documents load their types again, and does
+	 * not change how they are resolved.
+	 */
+	public void testTypeMissingInSource() throws Exception {
+		IJavaProject project = createIndexedProject("src");
+		createSource("/P/src/q/Late.java",
+				"package q;\n" +
+				"public interface Late {\n" +
+				"	void late(int i, int j);\n" +
+				"}\n");
+		createSource("/P/src/p/Main.java",
+				"package p;\n" +
+				"public class Main {\n" +
+				"	absent.Type absent;\n" +
+				"}\n" +
+				"interface Secondary {\n" +
+				"	void call(int i);\n" +
+				"}\n");
+		String[] bodies = {
+				"	Late late = (i, j) -> {};\n" +
+				"	Secondary secondary = i -> {};\n" +
+				"	absent.Type field;\n",
+				"	Runnable runnable = () -> {};\n" +
+				"	q.Late late = (i, j) -> {};\n" +
+				"	absent.sub.Other other;\n",
+				"	Main main;\n" +
+				"	Secondary secondary = i -> {};\n",
+				"	java.util.function.Function<absent.Type, String> function = Object::toString;\n" +
+				"	void use(Unknown u) { Runnable r = () -> u.run(); }\n",
+				"	absent.Type absent() { return null; }\n" +
+				"	java.util.function.Supplier<Object> supplier = this::absent;\n" };
+		for (int i = 0; i < 20; i++) {
+			createSource("/P/src/p/A" + i + ".java",
+					"package p;\n" +
+					(i % 3 == 0 ? "import q.*;\n" : i % 3 == 1 ? "import absent.Type;\n" : "") +
+					"public class A" + i + " {\n" +
+					bodies[i % bodies.length] +
+					(i > 0 ? "	A" + (i - 1) + " previous;\n" : "") +
+					"}\n");
+		}
+
+		Map<String, String> index = assertSameIndexAsWithSeparateEnvironments(project);
+
+		// A15 imports q.*, after the type Late was missing in the same package
+		assertTrue(index.get("methodDecl/late/2").contains("src/p/A15.java"));
+	}
+
+	/**
+	 * A type is known to be missing from a source, then a class file refers to it: the resolution of a unit fails as
+	 * with an empty lookup environment.
+	 */
+	public void testTypeMissingInSourceThenInJar() throws Exception {
+		IJavaProject project = createIndexedProject("src");
+		createLibraryWithMissingType(project);
+		String[] fields = {
+				"	lib.Missing missing;\n",
+				"	Object field = new lib.Lib().missing;\n",
+				"	lib.Missing missing;\n",
+				"	Runnable subtype = new lib.Lib();\n" };
+		for (int i = 0; i < 12; i++) {
+			createSource("/P/src/p/A" + i + ".java",
+					"package p;\n" +
+					"public class A" + i + " {\n" +
+					"	Runnable runnable = () -> {};\n" +
+					fields[i % fields.length] +
+					"	java.util.function.IntBinaryOperator last = (i, j) -> i;\n" +
+					"}\n");
+		}
+
+		Map<String, String> index = assertSameIndexAsWithSeparateEnvironments(project);
+
+		assertEquals("src/p/A0.java,src/p/A10.java,src/p/A2.java,src/p/A4.java,src/p/A6.java,src/p/A8.java",
+				index.get("methodDecl/applyAsInt/2"));
+	}
+
+	/**
+	 * The types are kept for the next documents if only a source refers to a missing type.
+	 */
+	public void testTypesKeptWithTypeMissingInSource() throws Exception {
+		createIndexedProject("src");
+		assertUnitsKeptAfterResolving(1, "	absent.Type absent;\n");
+	}
+
+	/**
+	 * The types are not kept for the next documents if a class file refers to a missing type.
+	 */
+	public void testTypesNotKeptWithTypeMissingInJar() throws Exception {
+		createLibraryWithMissingType(createIndexedProject("src"));
+		assertUnitsKeptAfterResolving(0,
+				"	lib.Missing missing;\n" +
+				"	java.util.function.Supplier<Object> supplier = () -> new lib.Holder().lib.missing;\n");
+	}
+
+	private void assertUnitsKeptAfterResolving(int expected, String fields) throws Exception {
+		createSource("/P/src/p/A.java",
+				"package p;\n" +
+				"public class A {\n" +
+				"	Runnable runnable = () -> {};\n" +
+				fields +
+				"}\n");
+		holdIndexing(() -> {
+			indexResolvedDocument(new JavaSearchParticipant(), false);
+			assertEquals("Units kept", expected, this.indexManager.getKeptSourceUnitCount());
+		});
+	}
+
+	/** Adds a jar with types that refer to lib.Missing, which is not in the jar. */
+	private void createLibraryWithMissingType(IJavaProject project) throws Exception {
+		String jar = project.getProject().getLocation().append("lib.jar").toOSString();
+		createJar(new String[] {
+				"lib/Missing.java",
+				"package lib;\n" +
+				"public class Missing {\n" +
+				"}\n",
+				"lib/Lib.java",
+				"package lib;\n" +
+				"public class Lib extends Missing {\n" +
+				"	public Missing missing;\n" +
+				"	public void use(Missing m) {}\n" +
+				"	public int value() { return 0; }\n" +
+				"}\n",
+				"lib/Holder.java",
+				"package lib;\n" +
+				"public class Holder {\n" +
+				"	public Lib lib;\n" +
+				"	public java.util.List<? extends Missing> list;\n" +
+				"}\n" },
+				jar);
+		removeFromJar(jar, "lib/Missing.class");
+		project.getProject().refreshLocal(IResource.DEPTH_INFINITE, null);
+		addLibraryEntry(project, project.getPath().append("lib.jar"), false);
 	}
 
 	private static void removeFromJar(String jar, String entryName) throws IOException {
@@ -722,6 +834,10 @@ public class SourceIndexerResolveTests extends ModifyingResourceTests {
 				"public class A {\n" +
 				"	Runnable runnable = () -> {};\n" +
 				"}\n");
+		holdIndexing(body);
+	}
+
+	private void holdIndexing(TestJob.Body body) throws Exception {
 		waitUntilIndexesReady();
 		CountDownLatch held = new CountDownLatch(1);
 		CountDownLatch done = new CountDownLatch(1);

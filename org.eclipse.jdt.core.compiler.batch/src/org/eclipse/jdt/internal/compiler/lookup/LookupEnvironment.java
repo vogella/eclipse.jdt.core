@@ -125,6 +125,7 @@ public class LookupEnvironment implements ProblemReasons, TypeConstants {
 	private MethodVerifier verifier;
 
 	private ArrayList<MissingTypeBinding> missingTypes;
+	private boolean requiredTypeMissing;
 	/**
 	 * Type hierarchy connection states (types being connected and whether a super type is being resolved).
 	 * Set up while connecting a type hierarchy and is stashed / restored around nested type lookups.
@@ -1282,20 +1283,17 @@ public MissingTypeBinding createMissingType(PackageBinding packageBinding, char[
 }
 
 /**
- * Answers whether a type was not found in this environment or in the environment of a module, so that a missing
- * type was created in place.
+ * Answers whether a type that a binary type refers to, or a well-known type, was not found in this environment or
+ * in the environment of a module. Types that are missing only for source types do not count.
  */
-public boolean hasMissingTypes() {
-	LookupEnvironment rootEnv = this.root;
-	if (rootEnv.missingTypes != null) {
-		return true;
+public boolean isRequiredTypeMissing() {
+	return this.root.requiredTypeMissing;
+}
+
+void recordRequiredType(ReferenceBinding type) {
+	if (type instanceof MissingTypeBinding) {
+		this.root.requiredTypeMissing = true;
 	}
-	for (ModuleBinding knownModule : rootEnv.knownModules.valueTable) {
-		if (knownModule != null && knownModule.environment.missingTypes != null) {
-			return true;
-		}
-	}
-	return false;
 }
 
 /*
@@ -2028,7 +2026,10 @@ public ReferenceBinding getResolvedType(char[][] compoundName, ModuleBinding mod
 	if (this.module != moduleBinding)
 		return moduleBinding.environment.getResolvedType(compoundName, moduleBinding, scope, implicitAnnotationUse);
 	ReferenceBinding type = getType(compoundName, moduleBinding);
-	if (type != null) return type;
+	if (type != null) {
+		recordRequiredType(type);
+		return type;
+	}
 
 	// create a proxy for the missing BinaryType
 	// report the missing class file first
@@ -2036,7 +2037,9 @@ public ReferenceBinding getResolvedType(char[][] compoundName, ModuleBinding mod
 		compoundName,
 		scope == null ? this.root.unitBeingCompleted : scope.referenceCompilationUnit(),
 		this.missingClassFileLocation, implicitAnnotationUse, this.requestingType);
-	return createMissingType(null, compoundName);
+	type = createMissingType(null, compoundName);
+	recordRequiredType(type);
+	return type;
 }
 public ReferenceBinding getResolvedJavaBaseType(char[][] compoundName, Scope scope) {
 	return getResolvedType(compoundName, javaBaseModule(), scope, false);
@@ -2158,9 +2161,13 @@ private ReferenceBinding getTypeFromCompoundName(char[][] compoundName, boolean 
 		}
 		// create a proxy for the missing BinaryType
 		binding = createMissingType(null, compoundName);
-	} else if (!isParameterized) {
-	    // check raw type, only for resolved types
-        binding = (ReferenceBinding) convertUnresolvedBinaryToRawType(binding);
+		recordRequiredType(binding);
+	} else {
+		recordRequiredType(binding);
+		if (!isParameterized) {
+		    // check raw type, only for resolved types
+	        binding = (ReferenceBinding) convertUnresolvedBinaryToRawType(binding);
+		}
 	}
 	return binding;
 }
@@ -2547,6 +2554,7 @@ public void reset() {
 	this.uniquePolymorphicMethodBindings = new HashMap<>();
 	this.uniqueGetClassMethodBinding = null;
 	this.missingTypes = null;
+	this.requiredTypeMissing = false;
 	synchronized (this.hierarchyConnectionStates) {
 		this.hierarchyConnectionStates.clear();
 	}

@@ -207,12 +207,16 @@ public final class SourceIndexerEnvironment implements ITypeRequestor {
 		return true;
 	}
 
+	int getKnownUnitCount() {
+		return this.acceptedUnits.size() + this.resolvedUnits.size();
+	}
+
 	/**
 	 * Parses and resolves the given unit, of which only the methods with functional expressions keep their
 	 * statements. The unit is partly resolved only if its resolution fails.
 	 */
 	CompilationUnitDeclaration resolve(ICompilationUnit unit) {
-		if (this.acceptedUnits.size() + this.resolvedUnits.size() >= MAX_UNITS) {
+		if (getKnownUnitCount() >= MAX_UNITS) {
 			forgetTypes();
 		}
 		boolean done = false;
@@ -227,9 +231,9 @@ public final class SourceIndexerEnvironment implements ITypeRequestor {
 				forgetTypes();
 				resolved = resolveWithKnownTypes(unit);
 			}
-			if (this.lookupEnvironment.hasMissingTypes()) {
-				// Where a type is missing, the resolution of a unit fails, or not, whether the type is already
-				// known to be missing: do not keep the lookup environment, which knows it now.
+			if (this.lookupEnvironment.isRequiredTypeMissing()) {
+				// Where a binary type refers to a missing type, the resolution of a unit fails, or not, whether the
+				// type is already known to be missing: do not keep the lookup environment, which knows it now.
 				this.typesMayDiffer = true;
 			}
 			done = true;
@@ -311,6 +315,10 @@ public final class SourceIndexerEnvironment implements ITypeRequestor {
 			if (JobManager.VERBOSE) {
 				trace("", e); //$NON-NLS-1$
 			}
+		}
+		if (!isNew && this.lookupEnvironment.isRequiredTypeMissing()) {
+			// an empty lookup environment may fail, as it does not know the missing type yet
+			return null;
 		}
 		return parsedUnit;
 	}
