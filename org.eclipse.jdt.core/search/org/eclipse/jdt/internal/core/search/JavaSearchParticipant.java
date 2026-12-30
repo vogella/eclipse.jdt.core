@@ -13,6 +13,7 @@
  *******************************************************************************/
 package org.eclipse.jdt.internal.core.search;
 
+import java.util.Set;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
@@ -184,6 +185,13 @@ public class JavaSearchParticipant extends SearchParticipant implements IParalle
 	public IndexLocation[] selectIndexURLs(SearchPattern pattern, IJavaSearchScope scope) {
 		IndexSelector selector = getIndexSelector(pattern, scope);
 		return selector.getIndexLocations();
+	}
+
+	/**
+	 * Returns the paths of all projects, jars and folders that may have a match, whether they are indexed yet or not.
+	 */
+	Set<IPath> selectContainerPaths(SearchPattern pattern, IJavaSearchScope scope) {
+		return getIndexSelector(pattern, scope).getContainerPaths();
 	}
 
 	@Override

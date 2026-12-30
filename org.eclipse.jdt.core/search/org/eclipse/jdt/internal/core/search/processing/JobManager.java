@@ -15,6 +15,7 @@ package org.eclipse.jdt.internal.core.search.processing;
 
 import static org.eclipse.jdt.internal.core.JavaModelManager.trace;
 
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -70,6 +71,13 @@ public abstract class JobManager {
 
 	private final AtomicInteger awaitingClients = new AtomicInteger();
 
+	/**
+	 * jobs that wait until the ones they depend on are done
+	 * <br>
+	 * synchronized by JobManager.this
+	 */
+	private final List<IJob> dependentJobs = new ArrayList<>();
+
 	private final Object idleMonitor = new Object();
 
 	private synchronized Thread getProcessingThread() {
@@ -90,6 +98,28 @@ public abstract class JobManager {
 	public synchronized int awaitingJobsCount() {
 		// pretend busy in case concurrent job attempts performing before activated
 		return this.activated ? this.awaitingJobs.size() : 1;
+	}
+	private synchronized int awaitingJobsCount(IJob dependentJob) {
+		return this.activated ? (int) this.awaitingJobs.stream().filter(dependentJob::dependsOn).count() : awaitingJobsCount();
+	}
+	private boolean isNeeded(IJob awaitingJob) {
+		return this.dependentJobs.stream().anyMatch(job -> job.dependsOn(awaitingJob));
+	}
+	/**
+	 * Moves the first job that another job waits for to the start of the queue.
+	 *
+	 * @return whether there is such a job
+	 */
+	private synchronized boolean moveNeededJobToStart() {
+		for (Iterator<IJob> iterator = this.awaitingJobs.iterator(); iterator.hasNext();) {
+			IJob job = iterator.next();
+			if (isNeeded(job)) {
+				iterator.remove();
+				this.awaitingJobs.add(0, job);
+				return true;
+			}
+		}
+		return false;
 	}
 	/**
 	 * Answers the first job in the queue, or null if there is no job available or
@@ -227,6 +257,7 @@ public abstract class JobManager {
 
 	/**
 	 * Advance to the next available job, once the current one has been completed.
+	 * Jobs that a client waits for come first.
 	 * Note: clients awaiting until the job count is zero are still waiting at this point.
 	 */
 	protected synchronized void moveToNextJob() {
@@ -234,7 +265,8 @@ public abstract class JobManager {
 
 		if (!this.awaitingJobs.isEmpty()) {
 			this.awaitingJobs.remove(0);
-			if (awaitingJobsCount() == 0) {
+			boolean isNoneNeeded = !this.dependentJobs.isEmpty() && !moveNeededJobToStart();
+			if (isNoneNeeded || awaitingJobsCount() == 0) {
 				synchronized (this) {
 					this.notifyAll();
 				}
@@ -310,12 +342,15 @@ public abstract class JobManager {
 							if (t != null)
 								t.setPriority(Thread.currentThread().getPriority());
 							this.awaitingClients.incrementAndGet();
+							synchronized (this) {
+								this.dependentJobs.add(searchJob);
+							}
 							IJob previousJob = null;
 							int awaitingJobsCount;
 							int lastJobsCount = totalWork;
 							float lastWorked = 0;
 							float totalWorked = 0;
-							while ((awaitingJobsCount = awaitingJobsCount()) > 0) {
+							while ((awaitingJobsCount = awaitingJobsCount(searchJob)) > 0) {
 								if (waitMonitor.isCanceled() || getProcessingThread() == null)
 									throw new OperationCanceledException();
 
@@ -357,7 +392,7 @@ public abstract class JobManager {
 									previousJob = currentJob;
 								}
 								synchronized (this) {
-									if (awaitingJobsCount() > 0) {
+									if (awaitingJobsCount(searchJob) > 0) {
 										try {
 											this.wait(50); // avoid Thread.sleep! wait is informed by notifyAll
 										} catch (InterruptedException e) {
@@ -374,6 +409,9 @@ public abstract class JobManager {
 								}
 							}
 						} finally {
+							synchronized (this) {
+								this.dependentJobs.remove(searchJob);
+							}
 							this.awaitingClients.decrementAndGet();
 							if (t != null && originalPriority > -1 && t.isAlive())
 								t.setPriority(originalPriority);
